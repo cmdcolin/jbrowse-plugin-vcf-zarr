@@ -22,6 +22,11 @@ import type {
 // the whole thing one `set` per chunk. Only that shape is handled here; anything
 // else returns undefined and the caller uses zarrita's general path, which is
 // correct, just slow.
+//
+// This whole module is a workaround, not a design: see
+// docs/zarrita-copy-issue.md for the standalone reproducer and the upstream
+// fix it asks for. Delete it once a zarrita release coalesces trailing whole
+// dimensions itself.
 export async function readContiguousRows(
   array: ZarrArray<DataType, FetchStore>,
   run: RowRun,

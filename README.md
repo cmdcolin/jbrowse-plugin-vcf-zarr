@@ -80,6 +80,13 @@ sample and both haplotypes is a contiguous span of the chunk, so it can be one
 falls back to zarrita's general path for any store whose chunking does not have
 that shape.
 
+That one is upstream's to fix, not ours — the same pattern costs ~400x on plain
+zarrita with no compression and no genomics involved (1.2-1.9 s against 3-4 ms
+for identical bytes). Written up with a standalone reproducer in
+[docs/zarrita-copy-issue.md](docs/zarrita-copy-issue.md), ready to file against
+[zarrita.js](https://github.com/manzt/zarrita.js); `readRows.ts` goes away when
+a fixed release lands.
+
 A second fix in the same pass: `region_index` matches were being collapsed to a
 `firstChunk..lastChunk` span, and one 151 kb `<CN2>` early in chr22 matches
 every query for 151 kb afterwards — so a query out at 20.1 Mb pulled chunks 0
