@@ -6,12 +6,13 @@ columnar encoding of the VCF data model that
 JBrowse 2 `VariantTrack`, including
 [`LinearMultiSampleVariantDisplay`](https://jbrowse.org/jb2/docs/user_guides/variant_track).
 
-![The 1000 Genomes genotype matrix for 2504 samples over a 40 kb window of chromosome 22, one row per sample, heterozygous and homozygous alt calls in blue against grey reference](img/vcf_zarr_1kg.png)
+![The 1000 Genomes genotype matrix for 2504 samples over a 40 kb window of chromosome 22, one row per sample, clustered so a dendrogram runs down the left edge and shared haplotypes line up into solid vertical blue bands against grey reference](img/vcf_zarr_1kg.png)
 
 All 2504 samples of 1000 Genomes phase 3 over 40 kb of chr22, read from a
-`.vcz` store. The one long horizontal line is a 151 kb `<CN2>` that starts
-before the window and is found from its far end through the store's
-`region_index`.
+`.vcz` store and clustered by genotype (`runClustering: true`), so samples
+carrying the same haplotype sort together and the blocks become legible rather
+than salt-and-pepper. The clustering is the display's own RPC reading back
+through this adapter — nothing about it is Zarr-specific.
 
 ## Why
 
