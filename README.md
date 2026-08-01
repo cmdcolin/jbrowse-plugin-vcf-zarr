@@ -25,12 +25,12 @@ normal indexed-VCF reader, on the same variants, drawing the same picture.
 
 **It downloads a lot less.** Roughly 5x less, for the view above:
 
-|                       | data downloaded | number of requests |
-| --------------------- | --------------- | ------------------ |
+|                         | data downloaded | number of requests |
+| ----------------------- | --------------- | ------------------ |
 | indexed VCF (`.vcf.gz`) | 1,793 KiB       | 5                  |
-| VCF Zarr (`.vcz`)     | 318 KiB         | 80                 |
+| VCF Zarr (`.vcz`)       | 318 KiB         | 80                 |
 
-An indexed VCF has to send whole compressed blocks of *text*, including all
+An indexed VCF has to send whole compressed blocks of _text_, including all
 2504 genotype fields written out on every line. The Zarr store sends small
 numbers instead. The catch is that it takes many more requests to do it,
 because each column and each block of variants is a separate file. Modern web
@@ -40,10 +40,10 @@ one round trip than to eighty — but on a slow or old connection it will hurt.
 **It doesn't use less processor time.** Reading from disk with no network in the
 way, so this is purely the work of turning stored data into something drawable:
 
-|                       | reading the data | building genotypes | total  |
-| --------------------- | ---------------- | ------------------ | ------ |
-| indexed VCF           | 34 ms            | 563 ms             | 598 ms |
-| VCF Zarr              | 61 ms            | 688 ms             | 749 ms |
+|             | reading the data | building genotypes | total  |
+| ----------- | ---------------- | ------------------ | ------ |
+| indexed VCF | 34 ms            | 563 ms             | 598 ms |
+| VCF Zarr    | 61 ms            | 688 ms             | 749 ms |
 
 Most of that, for both, is the second column — assembling 1375 variants ×
 2504 samples worth of genotype labels. That work is the same whichever format
@@ -182,7 +182,7 @@ dimension at a time, and only combines the innermost one into a single bulk
 copy — so pulling 1375 variants × 2504 samples of genotypes performed 3.4
 million tiny two-byte copies.
 
-Because a read that takes *every* sample and *both* haplotypes is one unbroken
+Because a read that takes _every_ sample and _both_ haplotypes is one unbroken
 run of memory, it can be a single copy per block instead. That's
 [`readRows.ts`](src/VcfZarrAdapter/readRows.ts), and it took that part from
 1493 ms to 61 ms. It falls back to the library's normal path for any store
