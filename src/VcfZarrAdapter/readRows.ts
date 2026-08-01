@@ -4,12 +4,13 @@ import type { Array as ZarrArray, Chunk, DataType, FetchStore } from 'zarrita'
 
 // Read a run of variant rows out of `call_genotype` as one contiguous block.
 //
-// This exists because zarrita's generic copy is quadratically wrong for this
-// one array. `zarr.get(arr, [rowSlice, null, null])` walks the selection
-// dimension by dimension and only coalesces the innermost one, so a
-// (variants, samples, ploidy) read copies `rows x samples` separate
-// **two-byte** blocks — 3.4 million of them for a screenful of 1000 Genomes,
-// which measured 1493 ms against the 81 ms the equivalent tabix read costs.
+// This exists because zarrita's generic copy walks a selection dimension by
+// dimension and reaches its contiguous fast path only at the innermost one, so
+// a (variants, samples, ploidy) read via `zarr.get(arr, [rowSlice, null, null])`
+// issues `rows x samples` separate two-byte `set` calls. Not an asymptotic
+// problem — it is the same number of elements either way — but the per-call
+// overhead dominates: 3.4 million of them for a screenful of 1000 Genomes,
+// measured at 1493 ms.
 //
 // But a selection that takes every sample and every haplotype of each variant
 // is, by construction, a contiguous span of the chunk: rows are the outermost
@@ -18,10 +19,10 @@ import type { Array as ZarrArray, Chunk, DataType, FetchStore } from 'zarrita'
 // else returns undefined and the caller uses zarrita's general path, which is
 // correct, just slow.
 //
-// This whole module is a workaround, not a design: see
-// docs/zarrita-copy-issue.md for the standalone reproducer and the upstream
-// fix it asks for. Delete it once a zarrita release coalesces trailing whole
-// dimensions itself.
+// This module is a workaround rather than a design: see
+// docs/zarrita-copy-issue.md for a standalone reproducer. It can go away if
+// zarrita ever coalesces trailing whole dimensions itself, but `getChunk` is a
+// supported API and there is nothing wrong with continuing to use it.
 
 // Whether the fast path applies, from the chunk grid alone. Separate from the
 // read and synchronous on purpose: the caller has to know which columns it is
