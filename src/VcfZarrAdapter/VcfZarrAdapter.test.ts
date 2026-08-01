@@ -45,6 +45,8 @@ function region(start: number, end: number) {
 }
 
 let fetchCalls: string[] = []
+// paths forced to 404, for the missing-chunk case
+const missingPaths = new Set<string>()
 
 beforeEach(() => {
   fetchCalls = []
@@ -57,6 +59,9 @@ beforeEach(() => {
           : input.url
     const { pathname } = new URL(url)
     fetchCalls.push(pathname)
+    if (missingPaths.has(pathname)) {
+      return new Response(null, { status: 404 })
+    }
     return readFile(path.join(STORE_DIR, pathname)).then(
       body => new Response(new Uint8Array(body), { status: 200 }),
       () => new Response(null, { status: 404 }),
@@ -83,13 +88,7 @@ test('returns the variants overlapping a region, with VCF coordinates', async ()
   expect(features.map(f => f.get('start'))).toEqual([
     20000705, 20000741, 20000768, 20000770, 20000792,
   ])
-  expect(features.map(f => f.get('REF'))).toEqual([
-    'G',
-    'TAGTG',
-    'G',
-    'A',
-    'T',
-  ])
+  expect(features.map(f => f.get('REF'))).toEqual(['G', 'TAGTG', 'G', 'A', 'T'])
   expect(features.map(f => f.get('ALT'))).toEqual([
     ['A'],
     ['T'],
@@ -256,4 +255,93 @@ test('exposes QUAL and FILTER from their own arrays', async () => {
   expect(feature!.get('QUAL')).toBe(100)
   expect(feature!.get('FILTER')).toBe('PASS')
   expect(feature!.get('name')).toBeUndefined()
+})
+
+// The fixture's last chunk is partial: 40 variants at 15 a chunk, so chunk 2
+// holds 10 rows in a 15-row shape. readContiguousRows indexes into the decoded
+// chunk by row, so a chunk that comes back truncated rather than padded would
+// silently short-copy and leave zeros — which decode to '0|0' and look exactly
+// like a reference call. Row 32 is the only non-reference record in that chunk,
+// so it is the one variant that can tell the difference.
+test('decodes genotypes correctly out of a partial trailing chunk', async () => {
+  const adapter = makeAdapter()
+  // bcftools view -r 22:20001006: G A  1|1 0|1 1|1 0|1 0|1 1|1 1|1 1|1
+  const [feature] = await collect(adapter, region(20001005, 20001006))
+  const genotypes = feature!.get('genotypes')
+  expect(SAMPLES.map(name => genotypes[name])).toEqual([
+    '1|1',
+    '0|1',
+    '1|1',
+    '0|1',
+    '0|1',
+    '1|1',
+    '1|1',
+    '1|1',
+  ])
+})
+
+// A chunk key absent from the store means "all fill value" in Zarr, and
+// zarr.get honors that. The fast path must not turn it into a throw or a short
+// read: vcf2zarr writes every chunk, but nothing in the spec requires it.
+//
+// Note what the fill then decodes to. call_genotype declares `fill_value: 0`,
+// and 0 is the REF allele — so an absent genotype chunk reads as every sample
+// homozygous reference, not as a no-call. That is the array's own declaration
+// (the spec's -1 missing / -2 fill sentinels are values *written into* chunks,
+// not the fill_value), and it is what zarr.get returns too, so the fast path
+// matching it is the correct behavior rather than a silent zero-fill bug.
+test('treats a missing genotype chunk as fill, exactly as zarr.get does', async () => {
+  const adapter = makeAdapter()
+  await adapter.setup()
+  missingPaths.add(`/${STORE_NAME}/call_genotype/c/2/0/0`)
+  try {
+    const [feature] = await collect(adapter, region(20001005, 20001006))
+    const genotypes = feature!.get('genotypes')
+    // the real record is 1|1 0|1 1|1 ...; with the chunk gone it is all fill
+    expect(SAMPLES.map(name => genotypes[name])).toEqual(
+      SAMPLES.map(() => '0|0'),
+    )
+  } finally {
+    missingPaths.clear()
+  }
+})
+
+// Same 40 records and 8 samples, written with `-w 3` so the samples dimension
+// is chunked three at a time. That defeats readContiguousRows — a variant's
+// calls are no longer contiguous inside any one chunk — and the adapter has to
+// fall back to zarrita's general read.
+//
+// This is the shape any cohort past vcf2zarr's default samples_chunk_size of
+// 10000 has, i.e. exactly the biobank scale the format exists for, so the
+// fallback is not an exotic branch. It shipped broken: the column list and the
+// fetched list were filtered for the fast path separately, so when it did not
+// apply they disagreed by one entry and every column after call_genotype was
+// read off the wrong array.
+const SPLIT_STORE = '1kg_chr22_tiny_split.vcz'
+
+test('a store with samples split across chunks reads identically', async () => {
+  const wide = {
+    refName: '22',
+    start: 0,
+    end: 30_000_000,
+    assemblyName: 'hg19',
+  }
+  const read = async (store: string) => {
+    const adapter = new VcfZarrAdapter(
+      configSchema.create({ uri: `http://localhost/${store}` }),
+    )
+    return (await collect(adapter, wide)).map(f => ({
+      start: f.get('start'),
+      ref: f.get('REF'),
+      alt: f.get('ALT'),
+      genotypes: f.get('genotypes'),
+    }))
+  }
+  const fastPath = await read(STORE_NAME)
+  const generalPath = await read(SPLIT_STORE)
+  expect(fastPath).toHaveLength(40)
+  expect(generalPath).toEqual(fastPath)
+  // and the non-reference record in the partial trailing chunk really is
+  // non-reference in both, so this is not two identically-empty reads
+  expect(generalPath[32]!.genotypes.HG00096).toBe('1|1')
 })

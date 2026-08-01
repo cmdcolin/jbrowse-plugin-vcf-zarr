@@ -1,0 +1,578 @@
+{
+  "attributes": {
+    "vcf_zarr_version": "0.5",
+    "source": "bio2zarr-0.2.1",
+    "vcf_meta_information": [
+      [
+        "fileformat",
+        "VCFv4.1"
+      ],
+      [
+        "fileDate",
+        "20150218"
+      ],
+      [
+        "reference",
+        "ftp://ftp.1000genomes.ebi.ac.uk//vol1/ftp/technical/reference/phase2_reference_assembly_sequence/hs37d5.fa.gz"
+      ],
+      [
+        "source",
+        "1000GenomesPhase3Pipeline"
+      ],
+      [
+        "ALT",
+        "<ID=CNV,Description=\"Copy Number Polymorphism\">"
+      ],
+      [
+        "ALT",
+        "<ID=DEL,Description=\"Deletion\">"
+      ],
+      [
+        "ALT",
+        "<ID=DUP,Description=\"Duplication\">"
+      ],
+      [
+        "ALT",
+        "<ID=INS:ME:ALU,Description=\"Insertion of ALU element\">"
+      ],
+      [
+        "ALT",
+        "<ID=INS:ME:LINE1,Description=\"Insertion of LINE1 element\">"
+      ],
+      [
+        "ALT",
+        "<ID=INS:ME:SVA,Description=\"Insertion of SVA element\">"
+      ],
+      [
+        "ALT",
+        "<ID=INS:MT,Description=\"Nuclear Mitochondrial Insertion\">"
+      ],
+      [
+        "ALT",
+        "<ID=INV,Description=\"Inversion\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN0,Description=\"Copy number allele: 0 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN1,Description=\"Copy number allele: 1 copy\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN2,Description=\"Copy number allele: 2 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN3,Description=\"Copy number allele: 3 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN4,Description=\"Copy number allele: 4 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN5,Description=\"Copy number allele: 5 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN6,Description=\"Copy number allele: 6 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN7,Description=\"Copy number allele: 7 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN8,Description=\"Copy number allele: 8 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN9,Description=\"Copy number allele: 9 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN10,Description=\"Copy number allele: 10 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN11,Description=\"Copy number allele: 11 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN12,Description=\"Copy number allele: 12 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN13,Description=\"Copy number allele: 13 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN14,Description=\"Copy number allele: 14 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN15,Description=\"Copy number allele: 15 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN16,Description=\"Copy number allele: 16 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN17,Description=\"Copy number allele: 17 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN18,Description=\"Copy number allele: 18 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN19,Description=\"Copy number allele: 19 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN20,Description=\"Copy number allele: 20 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN21,Description=\"Copy number allele: 21 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN22,Description=\"Copy number allele: 22 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN23,Description=\"Copy number allele: 23 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN24,Description=\"Copy number allele: 24 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN25,Description=\"Copy number allele: 25 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN26,Description=\"Copy number allele: 26 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN27,Description=\"Copy number allele: 27 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN28,Description=\"Copy number allele: 28 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN29,Description=\"Copy number allele: 29 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN30,Description=\"Copy number allele: 30 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN31,Description=\"Copy number allele: 31 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN32,Description=\"Copy number allele: 32 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN33,Description=\"Copy number allele: 33 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN34,Description=\"Copy number allele: 34 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN35,Description=\"Copy number allele: 35 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN36,Description=\"Copy number allele: 36 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN37,Description=\"Copy number allele: 37 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN38,Description=\"Copy number allele: 38 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN39,Description=\"Copy number allele: 39 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN40,Description=\"Copy number allele: 40 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN41,Description=\"Copy number allele: 41 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN42,Description=\"Copy number allele: 42 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN43,Description=\"Copy number allele: 43 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN44,Description=\"Copy number allele: 44 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN45,Description=\"Copy number allele: 45 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN46,Description=\"Copy number allele: 46 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN47,Description=\"Copy number allele: 47 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN48,Description=\"Copy number allele: 48 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN49,Description=\"Copy number allele: 49 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN50,Description=\"Copy number allele: 50 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN51,Description=\"Copy number allele: 51 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN52,Description=\"Copy number allele: 52 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN53,Description=\"Copy number allele: 53 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN54,Description=\"Copy number allele: 54 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN55,Description=\"Copy number allele: 55 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN56,Description=\"Copy number allele: 56 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN57,Description=\"Copy number allele: 57 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN58,Description=\"Copy number allele: 58 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN59,Description=\"Copy number allele: 59 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN60,Description=\"Copy number allele: 60 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN61,Description=\"Copy number allele: 61 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN62,Description=\"Copy number allele: 62 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN63,Description=\"Copy number allele: 63 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN64,Description=\"Copy number allele: 64 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN65,Description=\"Copy number allele: 65 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN66,Description=\"Copy number allele: 66 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN67,Description=\"Copy number allele: 67 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN68,Description=\"Copy number allele: 68 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN69,Description=\"Copy number allele: 69 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN70,Description=\"Copy number allele: 70 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN71,Description=\"Copy number allele: 71 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN72,Description=\"Copy number allele: 72 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN73,Description=\"Copy number allele: 73 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN74,Description=\"Copy number allele: 74 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN75,Description=\"Copy number allele: 75 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN76,Description=\"Copy number allele: 76 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN77,Description=\"Copy number allele: 77 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN78,Description=\"Copy number allele: 78 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN79,Description=\"Copy number allele: 79 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN80,Description=\"Copy number allele: 80 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN81,Description=\"Copy number allele: 81 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN82,Description=\"Copy number allele: 82 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN83,Description=\"Copy number allele: 83 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN84,Description=\"Copy number allele: 84 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN85,Description=\"Copy number allele: 85 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN86,Description=\"Copy number allele: 86 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN87,Description=\"Copy number allele: 87 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN88,Description=\"Copy number allele: 88 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN89,Description=\"Copy number allele: 89 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN90,Description=\"Copy number allele: 90 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN91,Description=\"Copy number allele: 91 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN92,Description=\"Copy number allele: 92 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN93,Description=\"Copy number allele: 93 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN94,Description=\"Copy number allele: 94 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN95,Description=\"Copy number allele: 95 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN96,Description=\"Copy number allele: 96 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN97,Description=\"Copy number allele: 97 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN98,Description=\"Copy number allele: 98 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN99,Description=\"Copy number allele: 99 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN100,Description=\"Copy number allele: 100 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN101,Description=\"Copy number allele: 101 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN102,Description=\"Copy number allele: 102 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN103,Description=\"Copy number allele: 103 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN104,Description=\"Copy number allele: 104 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN105,Description=\"Copy number allele: 105 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN106,Description=\"Copy number allele: 106 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN107,Description=\"Copy number allele: 107 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN108,Description=\"Copy number allele: 108 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN109,Description=\"Copy number allele: 109 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN110,Description=\"Copy number allele: 110 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN111,Description=\"Copy number allele: 111 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN112,Description=\"Copy number allele: 112 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN113,Description=\"Copy number allele: 113 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN114,Description=\"Copy number allele: 114 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN115,Description=\"Copy number allele: 115 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN116,Description=\"Copy number allele: 116 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN117,Description=\"Copy number allele: 117 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN118,Description=\"Copy number allele: 118 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN119,Description=\"Copy number allele: 119 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN120,Description=\"Copy number allele: 120 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN121,Description=\"Copy number allele: 121 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN122,Description=\"Copy number allele: 122 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN123,Description=\"Copy number allele: 123 copies\">"
+      ],
+      [
+        "ALT",
+        "<ID=CN124,Description=\"Copy number allele: 124 copies\">"
+      ],
+      [
+        "bcftools_viewVersion",
+        "1.24+htslib-1.24-1-g6ef146e"
+      ],
+      [
+        "bcftools_viewCommand",
+        "view -r 22:20000000-21500000 -Oz -o chr22_sub.vcf.gz https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz; Date=Fri Jul 31 20:44:29 2026"
+      ],
+      [
+        "bcftools_viewCommand",
+        "view -S samples8.txt -r 22:20000000-20020000 chr22_sub.vcf.gz; Date=Fri Jul 31 20:59:19 2026"
+      ],
+      [
+        "bcftools_annotateVersion",
+        "1.24+htslib-1.24-1-g6ef146e"
+      ],
+      [
+        "bcftools_annotateCommand",
+        "annotate -x INFO -Ov -o tiny_full.vcf; Date=Fri Jul 31 20:59:19 2026"
+      ]
+    ]
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

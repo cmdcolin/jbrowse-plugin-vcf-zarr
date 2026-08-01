@@ -1,11 +1,6 @@
 import type { IntegerArray } from './genotypes'
 import type { RowRun } from './regionIndex'
-import type {
-  Array as ZarrArray,
-  Chunk,
-  DataType,
-  FetchStore,
-} from 'zarrita'
+import type { Array as ZarrArray, Chunk, DataType, FetchStore } from 'zarrita'
 
 // Read a run of variant rows out of `call_genotype` as one contiguous block.
 //
@@ -27,22 +22,36 @@ import type {
 // docs/zarrita-copy-issue.md for the standalone reproducer and the upstream
 // fix it asks for. Delete it once a zarrita release coalesces trailing whole
 // dimensions itself.
+
+// Whether the fast path applies, from the chunk grid alone. Separate from the
+// read and synchronous on purpose: the caller has to know which columns it is
+// fetching *before* it fetches them, and deciding twice is how the column list
+// and the fetched list drifted apart.
+export function canReadContiguously(
+  array: ZarrArray<DataType, FetchStore>,
+  numSamples: number,
+  ploidy: number,
+) {
+  const [variantsPerChunk, samplesPerChunk, ploidyPerChunk] = array.chunks
+  return (
+    variantsPerChunk !== undefined &&
+    samplesPerChunk !== undefined &&
+    ploidyPerChunk !== undefined &&
+    // more than one chunk across samples or ploidy and a variant's calls are
+    // no longer contiguous within any single chunk
+    samplesPerChunk >= numSamples &&
+    ploidyPerChunk >= ploidy
+  )
+}
+
 export async function readContiguousRows(
   array: ZarrArray<DataType, FetchStore>,
   run: RowRun,
   numSamples: number,
   ploidy: number,
 ): Promise<IntegerArray | undefined> {
-  const [variantsPerChunk, samplesPerChunk, ploidyPerChunk] = array.chunks
-  if (
-    variantsPerChunk === undefined ||
-    samplesPerChunk === undefined ||
-    ploidyPerChunk === undefined ||
-    // more than one chunk across samples or ploidy and the rows are no longer
-    // contiguous in any single chunk
-    samplesPerChunk < numSamples ||
-    ploidyPerChunk < ploidy
-  ) {
+  const [variantsPerChunk] = array.chunks
+  if (variantsPerChunk === undefined) {
     return undefined
   }
   const rowStride = numSamples * ploidy

@@ -4,7 +4,7 @@ import { ObservableCreate } from '@jbrowse/core/util/rxjs'
 
 import VcfZarrFeature from './VcfZarrFeature'
 import { GenotypeStringCache } from './genotypes'
-import { readContiguousRows } from './readRows'
+import { canReadContiguously, readContiguousRows } from './readRows'
 import {
   chunkRowRuns,
   contigsWithData,
@@ -319,25 +319,43 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
           contigIndex,
           span.chunks,
         )
+        // Whether call_genotype goes through readContiguousRows is decided
+        // once, here, from the chunk grid alone. `columns` is then the exact
+        // list `fetched` is aligned to, and buildSlab is handed that same list
+        // — the two used to be filtered separately, and when the fast path did
+        // not apply they disagreed by one entry, shifting every column after
+        // call_genotype onto the wrong array.
+        const genotypeArray = meta.columns.get('call_genotype')
+        // Carries the array rather than a boolean, so "is the fast path on"
+        // and "which array does it read" cannot disagree.
+        const fastArray =
+          genotypeArray &&
+          canReadContiguously(
+            genotypeArray,
+            meta.sampleNames.length,
+            meta.ploidy,
+          )
+            ? genotypeArray
+            : undefined
+        const columns = fastArray
+          ? present.filter(({ path }) => path !== 'call_genotype')
+          : present
         return Promise.all(
           runs.map(async run => {
-            const genotypeArray = meta.columns.get('call_genotype')
             const [fetched, calls] = await Promise.all([
               Promise.all(
-                present
-                  .filter(({ path }) => path !== 'call_genotype')
-                  .map(({ array }) => this.readColumn(array, run)),
+                columns.map(({ array }) => this.readColumn(array, run)),
               ),
-              genotypeArray
+              fastArray
                 ? readContiguousRows(
-                    genotypeArray,
+                    fastArray,
                     run,
                     meta.sampleNames.length,
                     meta.ploidy,
                   )
                 : undefined,
             ])
-            return this.buildSlab(region, meta, run, present, fetched, calls)
+            return this.buildSlab(region, meta, run, columns, fetched, calls)
           }),
         )
       },
@@ -349,17 +367,16 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
     region: Region,
     meta: VcfZarrMeta,
     run: RowRun,
+    // exactly the columns `fetched` holds, in order — call_genotype is absent
+    // from both when the fast path took it
     present: { path: string; array: AnyArray }[],
     fetched: Chunk<DataType>[],
-    // read separately by readContiguousRows; undefined when the store's
-    // chunking defeats that fast path, and then it is in `fetched` like the rest
+    // read by readContiguousRows; undefined when the store's chunking defeats
+    // that fast path, and then call_genotype is in `fetched` like the rest
     fastCalls: IntegerArray | undefined,
   ): VariantSlab {
     const chunks = new Map<string, Chunk<DataType>>()
-    const columns = present.filter(
-      ({ path }) => !(fastCalls && path === 'call_genotype'),
-    )
-    for (const [i, { path }] of columns.entries()) {
+    for (const [i, { path }] of present.entries()) {
       const chunk = fetched[i]
       if (chunk) {
         chunks.set(path, chunk)
