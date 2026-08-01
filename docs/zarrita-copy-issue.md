@@ -7,7 +7,7 @@ To file it, paste from the `#` heading down. The reproducer block below is
 verified to run verbatim against zarrita 0.7.3.
 -->
 
-# `get()` copies row by row when the trailing dimensions are taken whole
+# `get()` copies row by row when trailing dimensions are taken whole
 
 Hello, and thanks for zarrita — it made a browser-side reader for a genomics
 format straightforward to write.
@@ -39,17 +39,11 @@ getChunk + subarray/set by hand    3-4 ms
 
 5 runs, node 24.13, output verified identical.
 
-Two caveats on that ratio, because it is the best case rather than a typical
-one:
-
-- The chunk shape is `[1000, 2504, 2]`, so the middle axis is one whole chunk.
-  Split it and a row's values are no longer contiguous inside a single chunk,
-  and the gain shrinks accordingly. (That shape isn't contrived — it's what our
-  writer produces by default — but it is the favourable end.)
-- With real compression in the mix the copy isn't 100% of the time any more. In
-  the actual reader, with blosc/zstd over the same data, one query went from
-  1493 ms to 61 ms — so the copy still outweighed decompression, but by roughly
-  23:1 rather than 400:1.
+That ratio is the best case, not a typical one: the middle axis is a single
+chunk here (split it and a row's values are no longer contiguous within one
+chunk), and with real compression in the mix the copy stops being 100% of the
+time — in the actual reader it outweighed decompression by roughly 23:1 rather
+than 400:1, taking one query from 1493 ms to 61 ms.
 
 ## Reproducer
 
