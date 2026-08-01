@@ -12,20 +12,24 @@ verified to run verbatim against zarrita 0.7.3.
 Hello, and thanks for zarrita — it made a browser-side reader for a genomics
 format straightforward to write.
 
-While profiling one I noticed that reading a slab out of a 3D array, taking the
-trailing dimensions whole, spends most of its time in the copy rather than in
-decoding. I wanted to check whether that's expected, or whether I should be
-reaching for a different API.
+While profiling it I noticed that reading a slab out of a 3D array spends most
+of its time copying rather than decoding, and I wanted to check whether that's
+expected or whether I should be reaching for a different API.
 
-For `get(arr, [slice(a, b), null, null])` on `(variants, samples, ploidy)`, the
-copy ends up as `rows × samples` separate `ploidy`-element `set` calls. The
-values are all contiguous in both source and destination, so in principle it
-could be one `set` per chunk.
+The pattern is slicing the first axis and taking the rest whole —
+`get(arr, [slice(a, b), null, null])`. In our case the array is
+`(rows, 2504, 2)`; the same shape as `(y, x, channel)` in imaging, if that's a
+more familiar way to picture it.
+
+The result is `rows × 2504` separate 2-element `set` calls. Since every axis
+after the first is taken whole, the values are one unbroken run in both the
+source chunk and the destination, so in principle it could be a single `set`
+per chunk.
 
 ## Numbers
 
-An in-memory store with the `bytes` codec only, so nothing is being decoded and
-the timing is just the copy. Reading 1375 rows of a `(4000, 2504, 2)` int8
+An in-memory store with the `bytes` codec only, so nothing is decompressed and
+the timing is purely the copy. Reading 1375 rows of a `(4000, 2504, 2)` int8
 array:
 
 ```
@@ -38,15 +42,14 @@ getChunk + subarray/set by hand    3-4 ms
 Two caveats on that ratio, because it is the best case rather than a typical
 one:
 
-- The chunk shape is `[1000, 2504, 2]`, so the sample dimension is a single
-  chunk. If it were split, a variant's values would no longer be contiguous
-  within one chunk and the gain would be correspondingly smaller. (This shape
-  isn't contrived — it's what `bio2zarr` writes by default for cohorts under
-  10k samples — but it is the favourable end.)
-- With a real codec in the mix the copy is no longer 100% of the time. In the
-  actual reader, with blosc/zstd + bitshuffle over the same data, one query
-  went from 1493 ms to 61 ms, so the copy still dominated decode, but by ~23:1
-  rather than ~400:1.
+- The chunk shape is `[1000, 2504, 2]`, so the middle axis is one whole chunk.
+  Split it and a row's values are no longer contiguous inside a single chunk,
+  and the gain shrinks accordingly. (That shape isn't contrived — it's what our
+  writer produces by default — but it is the favourable end.)
+- With real compression in the mix the copy isn't 100% of the time any more. In
+  the actual reader, with blosc/zstd over the same data, one query went from
+  1493 ms to 61 ms — so the copy still outweighed decompression, but by roughly
+  23:1 rather than 400:1.
 
 ## Reproducer
 
@@ -115,9 +118,9 @@ if (projs.length === 0) {
 }
 ```
 
-So when dimensions 1..n are all taken whole with step 1, the region is
-contiguous at the outer level too, but the recursion has already split it into
-`rows × samples` pieces before that check runs.
+So when every axis after the first is taken whole with step 1, the region is
+contiguous at the outer level too — but the recursion has already split it into
+`rows × 2504` pieces before that check gets a chance to run.
 
 ## One possible approach
 
@@ -139,8 +142,8 @@ to #324, though that's about decode rather than the copy afterwards.
 
 ## What we're doing meanwhile
 
-`Array.getChunk()` plus a manual `subarray`/`set` per chunk for the case where
-the trailing dimensions are taken whole, falling back to `get()` otherwise:
+`Array.getChunk()` plus a manual `subarray`/`set` per chunk when the trailing
+axes are taken whole, falling back to `get()` otherwise:
 [readRows.ts](https://github.com/cmdcolin/jbrowse-plugin-vcf-zarr/blob/main/src/VcfZarrAdapter/readRows.ts).
 That works fine, so there's nothing blocking on our end — mostly filing this in
 case the general case is worth improving for others.

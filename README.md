@@ -1,120 +1,64 @@
 # jbrowse-plugin-vcf-zarr
 
-Reads a [VCF Zarr](https://github.com/sgkit-dev/vcf-zarr-spec) store — the
-columnar encoding of the VCF data model that
-[bio2zarr](https://sgkit-dev.github.io/bio2zarr/)'s `vcf2zarr` writes — into a
-JBrowse 2 `VariantTrack`, including
-[`LinearMultiSampleVariantDisplay`](https://jbrowse.org/jb2/docs/user_guides/variant_track).
+Look at a [VCF Zarr](https://github.com/sgkit-dev/vcf-zarr-spec) store in a
+genome browser, without converting it back to a VCF first.
 
-![The 1000 Genomes genotype matrix for 2504 samples over a 40 kb window of chromosome 22, one row per sample, clustered so a dendrogram runs down the left edge and shared haplotypes line up into solid vertical blue bands against grey reference](img/vcf_zarr_1kg.png)
+VCF Zarr is the storage format that [bio2zarr](https://sgkit-dev.github.io/bio2zarr/)'s
+`vcf2zarr` produces: the same information as a VCF, but stored as columns of
+numbers instead of lines of text. This plugin teaches
+[JBrowse 2](https://jbrowse.org/jb2/) to read those stores directly, so the
+store your analysis pipeline already uses is also the thing you can scroll
+through and look at.
 
-All 2504 samples of 1000 Genomes phase 3 over 40 kb of chr22, read from a
-`.vcz` store and clustered by genotype (`runClustering: true`), so samples
-carrying the same haplotype sort together and the blocks become legible rather
-than salt-and-pepper. The clustering is the display's own RPC reading back
-through this adapter — nothing about it is Zarr-specific.
+![A grid 2504 rows tall showing every 1000 Genomes sample's genotypes across 40,000 bases of chromosome 22. Grey means the sample matches the reference; blue marks mean it carries a variant. Samples have been sorted by similarity, so the blue marks line up into clean vertical bands, and a tree showing that sorting runs down the left edge.](img/vcf_zarr_1kg.png)
 
-## Why
+Every one of the 2504 people in 1000 Genomes phase 3, across 40 kb of
+chromosome 22, read straight from a `.vcz` store. Grey is "same as the
+reference", blue is "carries a variant". The rows have been sorted so that
+people with similar genotypes end up next to each other — that's what turns the
+speckle into stripes, and the tree on the left is the sorting.
 
-Genotypes live in a `(variants, samples, ploidy)` array chunked on both axes,
-so one chunk holds every sample's calls for a span of variants. A screenful of
-a 2504-sample cohort is one `call_genotype` chunk — int8 allele indices under
-blosc/zstd with a bitshuffle filter, which on this cohort is 5.0 MB of matrix
-in 45 KB — and nothing is parsed out of text, because there is no text.
+## Is it faster than a plain VCF?
 
-## What it actually costs
+Not really, and it's worth saying so plainly. We measured it against JBrowse's
+normal indexed-VCF reader, on the same variants, drawing the same picture.
 
-Measured, not asserted. The same 40 kb window of chr22, the same 2504 samples,
-the same 1375 records and 3,443,000 genotype cells, rendering a
-pixel-identical matrix in the same display (23 differing pixels out of 726,000,
-all of them the track's own name in the header).
+**It downloads a lot less.** Roughly 5x less, for the view above:
 
-**Over the wire** — this is the clear win, and it is reproducible:
+|                       | data downloaded | number of requests |
+| --------------------- | --------------- | ------------------ |
+| indexed VCF (`.vcf.gz`) | 1,793 KiB       | 5                  |
+| VCF Zarr (`.vcz`)     | 318 KiB         | 80                 |
 
-|                   | requests | bytes     |
-| ----------------- | -------- | --------- |
-| `VcfTabixAdapter` | 5        | 1,793 KiB |
-| `VcfZarrAdapter`  | 80       | 318 KiB   |
+An indexed VCF has to send whole compressed blocks of *text*, including all
+2504 genotype fields written out on every line. The Zarr store sends small
+numbers instead. The catch is that it takes many more requests to do it,
+because each column and each block of variants is a separate file. Modern web
+servers send those down one connection in parallel, so it's usually closer to
+one round trip than to eighty — but on a slow or old connection it will hurt.
 
-**5.6x fewer bytes, 16x the requests.** A tabix read pulls whole BGZF blocks of
-VCF _text_, every one of the 2504 genotype columns of every line included. The
-Zarr read pulls int8 that is already the shape the display wants. The request
-count is inherent — each column of each variants-chunk is its own object — and
-on HTTP/2 they multiplex over one connection, so it is closer to one round trip
-than to 80. Two things cut it further, both store-side: see
-[writing a store](#writing-a-store) and the `infoFields` slot.
+**It doesn't use less processor time.** Reading from disk with no network in the
+way, so this is purely the work of turning stored data into something drawable:
 
-**CPU** — here tabix is still ahead. Median of 5, warm local storage, so
-transfer is free for both and this is purely the work of turning stored bytes
-into what the display asks for:
+|                       | reading the data | building genotypes | total  |
+| --------------------- | ---------------- | ------------------ | ------ |
+| indexed VCF           | 34 ms            | 563 ms             | 598 ms |
+| VCF Zarr              | 61 ms            | 688 ms             | 749 ms |
 
-|                     | fetch + decode | genotype access | total  |
-| ------------------- | -------------- | --------------- | ------ |
-| `tabix + @gmod/vcf` | 34 ms          | 563 ms          | 598 ms |
-| `VcfZarrAdapter`    | 61 ms          | 688 ms          | 749 ms |
+Most of that, for both, is the second column — assembling 1375 variants ×
+2504 samples worth of genotype labels. That work is the same whichever format
+it came from, and the VCF reader is very good at it.
 
-Most of both columns is the same thing: the multi-sample display asks each
-feature for a `Record<sampleName, genotype>`, and 1375 x 2504 property
-insertions cost what they cost no matter where the calls came from. @gmod/vcf
-is very good at this, and defers all of it until asked, which is why its
-fetch+decode is so small.
+**On screen you can't tell them apart.** Drawing 3.4 million little marks takes
+far longer than fetching them, and swamps the difference. Timed across fast and
+slow connections, neither format reliably won.
 
-**End to end in the browser** the two are indistinguishable. Painting 3.4M
-cells dominates, and run-to-run spread (±30% under software rendering) is
-several times any adapter difference. Ratios across HTTP/2 and HTTP/1.1 at 0,
-25 and 75 ms RTT ranged from 0.65x to 1.66x with no pattern.
+So: **choose this for the bandwidth, and for keeping one copy of your data —
+not for speed.** It's a good fit when the store lives on remote storage, when
+it's large, or when the same store also has to serve analysis. It won't make a
+local VCF feel faster.
 
-So: **use this for the bytes, not for the speed.** It is the right choice when
-the store is remote and large, or when the same store also has to serve
-analysis; it is not a drop-in speedup for a local tabix file.
-
-### The one real speedup found along the way
-
-The first working version took **1493 ms** in fetch+decode where it now takes
-61 ms. zarrita's generic copy walks a selection dimension by dimension and only
-coalesces the innermost one, so `zarr.get(arr, [rows, null, null])` on a
-`(variants, samples, ploidy)` array performs `rows x samples` separate
-**two-byte** copies — 3.4 million of them here. But a read that takes every
-sample and both haplotypes is a contiguous span of the chunk, so it can be one
-`set` per chunk. That is [`readRows.ts`](src/VcfZarrAdapter/readRows.ts), which
-falls back to zarrita's general path for any store whose chunking does not have
-that shape.
-
-The same pattern shows up on plain zarrita with no compression and no genomics
-involved, where it is the whole cost (1.2-1.9 s against 3-4 ms for identical
-bytes — though that chunk shape is the favourable end of it). Written up with a
-standalone reproducer in
-[docs/zarrita-copy-issue.md](docs/zarrita-copy-issue.md) to raise with
-[zarrita.js](https://github.com/manzt/zarrita.js); `getChunk` is a supported
-API, so `readRows.ts` is fine to keep either way.
-
-A second fix in the same pass: `region_index` matches were being collapsed to a
-`firstChunk..lastChunk` span, and one 151 kb `<CN2>` early in chr22 matches
-every query for 151 kb afterwards — so a query out at 20.1 Mb pulled chunks 0
-through 4 when only 0, 3 and 4 held an overlapping record.
-
-### Reproducing
-
-The committed fixture is 40 variants, far too small to measure. Build the
-full-size pair and point the benchmark at it:
-
-```bash
-bcftools view -r 22:20000000-21500000 -Oz -o chr22_sub.vcf.gz \
-  https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz
-bcftools index -t chr22_sub.vcf.gz
-vcf2zarr convert --zarr-format 3 chr22_sub.vcf.gz kg_chr22.vcz
-python -c "import zarr; zarr.consolidate_metadata('kg_chr22.vcz')"
-
-VCZ_BENCH_DIR=$PWD pnpm exec vitest run bench
-```
-
-Without `VCZ_BENCH_DIR` the benchmark skips.
-
-## Install
-
-In **beta**: not on npm and not in the
-[plugin store](https://jbrowse.org/jb2/docs/user_guides/plugin_store) yet (see
-[configuring plugins](https://jbrowse.org/jb2/docs/config_guides/plugins)).
+## Try it
 
 ```json
 {
@@ -140,19 +84,22 @@ In **beta**: not on npm and not in the
 }
 ```
 
-Sample names, contigs and filter ids come from the store's own arrays, so the
-config is the location plus whichever INFO fields a track needs.
+Sample names, chromosome names and filter names all come out of the store
+itself, so the only thing you have to tell it is where the store is. See
+[configuring plugins](https://jbrowse.org/jb2/docs/config_guides/plugins) if
+that snippet needs context. Still in beta: not on npm or in the plugin store
+yet, but the bundle above is hosted and works today.
 
 ### `infoFields`
 
-Empty by default. Each INFO field is a separate array, so each named field is
-another request per chunk — the columnar layout that makes genotypes cheap is
-what makes "read every INFO field" expensive. Name only the ones a track
-actually colors, filters or labels by (`SVTYPE` for color-by-SV-type, `ANN` or
-`CSQ` for consequence impact). A field the store does not have is skipped
-rather than failing the query.
+Which INFO fields to read, named without the `variant_` prefix the store gives
+them. Empty by default, because every INFO field is stored as its own separate
+array and so costs another request — the same layout that makes genotypes cheap
+makes "read everything" expensive. List only the ones a track actually needs
+(`SVTYPE` to color by structural-variant type, `ANN` or `CSQ` for consequence
+severity). Naming a field the store doesn't have is harmless.
 
-## Writing a store
+## Making a store
 
 ```bash
 pip install 'bio2zarr[vcf]'
@@ -160,67 +107,145 @@ vcf2zarr convert --zarr-format 3 input.vcf.gz output.vcz
 python -c "import zarr; zarr.consolidate_metadata('output.vcz')"
 ```
 
-That last line is optional but worth it. Without it, opening the store is one
-`zarr.json` per array: 17 requests before any data. `consolidate_metadata()`
-collapses them into the root document, and the adapter uses it when present,
-falling back for one extra read when absent. It is worth 16 of the requests in
-the table above.
+That third line is optional but recommended for anything served over the web.
+Without it, simply opening the store costs one small request per array — 17
+before any actual data arrives. Consolidating folds them into a single file at
+the top. The plugin uses it when it's there and works fine when it isn't.
 
-## Requirements and limits
+## What it needs from a store
 
-- **`region_index` is required.** It is what turns a locus into chunk
-  arithmetic; `vcf2zarr` writes one by default. A store without it is rejected
-  with a message saying so, rather than falling back to a binary search whose
-  every probe is a chunk download.
-- **`variant_length` (BCF `rlen`) gives the feature's span**, so symbolic
-  alleles get their `INFO.END`/`SVLEN` extent without the adapter re-deriving
-  it.
-- **A genuine INFO integer of -1 or -2 is unrepresentable.** The spec reserves
-  those as the missing and fill sentinels for int arrays, and this reader
-  follows it.
-- **The location must be an HTTP(S) URI.** A Zarr store is a directory of chunk
-  objects; there is no single-file form to open locally.
+- **A `region_index`.** This is the small table that says which block of
+  variants covers which stretch of the genome. It's what makes "show me
+  chr22:20,100,000-20,140,000" answerable by arithmetic instead of by
+  searching. `vcf2zarr` writes one by default; a store without one is refused
+  with a message explaining why.
+- **An `http://` or `https://` address.** A Zarr store is a folder of many
+  files rather than one file, so there's nothing to hand to a file picker.
+- Everything else is optional. Missing IDs, quality scores or filters just mean
+  those fields are blank, and a sites-only store with no genotypes at all still
+  displays.
 
-## Codecs
+Two known limitations, both inherited from the format rather than chosen here:
 
-Ships zarrita's own codecs (`bytes`, `gzip`, `zlib`, `transpose`, `vlen-utf8`,
-`crc32c`) plus numcodecs' `blosc`, and stubs `lz4` and standalone `zstd` with a
-throw naming the codec.
+- An INFO integer that is genuinely -1 or -2 can't be represented, because the
+  spec reserves those two values to mean "missing" and "not applicable".
+- `call_genotype` declares its default value as 0, and 0 means the reference
+  allele — so if a block of genotypes were ever missing from a store, it would
+  read as everybody matching the reference rather than as "no data". In
+  practice `vcf2zarr` always writes every block.
 
-`blosc` has to be in the bundle — it is what `vcf2zarr` writes by default, so
-stubbing it would leave the adapter unable to read any store produced the
-normal way. Its wasm is most of the ~600 KB minified / ~230 KB gzipped this
-plugin costs at page load. That is the reason this is its own plugin rather
-than a second adapter inside
-[jbrowse-plugin-zarr](https://github.com/cmdcolin/jbrowse-plugin-zarr): the
-signal-matrix adapter there stays at 52 KB, and only a config that actually
-loads a VCF Zarr track pays for blosc.
+## Notes that might be useful to the spec authors
 
-## Develop
+Things we ran into that aren't bugs in the spec, but that a reader has to know,
+and that might be worth writing down somewhere:
+
+- **One long variant makes its whole block look relevant everywhere it
+  reaches.** `region_index` records the furthest-right end of anything in each
+  block. A single 151 kb `<CN2>` near the start of chr22 means that block
+  matches every query for the next 151 kb. That's correct and necessary, but a
+  reader that treats matches as "first matching block through last matching
+  block" will drag in every block in between for nothing. Ours did, at first.
+- **Consolidated metadata matters much more over a network than locally.** 17
+  requests before the first byte of data is a real cost in a browser. It might
+  be worth `vcf2zarr` writing it by default, or mentioning it in the docs for
+  anyone serving stores over HTTP.
+- **Per-column, per-block requests add up.** Eighty requests for one screenful
+  is fine on HTTP/2 and unpleasant otherwise. Zarr v3 sharding would collapse
+  many of those into one file, and would help web readers a lot.
+- **The default of putting every sample in one block is exactly right for
+  browsing**, and lets a reader grab a slab of genotypes as one contiguous
+  copy. Worth knowing that it's load-bearing for performance, not just tidy.
+
+## Details, for the curious
+
+<details>
+<summary>How a region query works</summary>
+
+Two passes. First it reads only the three narrow columns that say where each
+variant is (position, chromosome, length) for the blocks `region_index`
+flagged, and works out exactly which rows overlap the region you asked for.
+Then it reads every other column — genotypes included — for just those rows.
+
+The extra round trip pays for itself many times over, because the cost of
+pulling rows out of a decompressed block scales with how many rows you ask for.
+Narrowing from "whole blocks" to "the rows that actually overlap" took one query
+from 2.6 seconds to 0.75.
+
+</details>
+
+<details>
+<summary>A slow copy in the Zarr library, and the way around it</summary>
+
+Most of that 2.6 seconds turned out not to be decompression at all. The
+JavaScript Zarr library copies a slice out of a decompressed block one
+dimension at a time, and only combines the innermost one into a single bulk
+copy — so pulling 1375 variants × 2504 samples of genotypes performed 3.4
+million tiny two-byte copies.
+
+Because a read that takes *every* sample and *both* haplotypes is one unbroken
+run of memory, it can be a single copy per block instead. That's
+[`readRows.ts`](src/VcfZarrAdapter/readRows.ts), and it took that part from
+1493 ms to 61 ms. It falls back to the library's normal path for any store
+whose blocks aren't shaped that way.
+
+The same slowdown shows up on the plain library with no compression and no
+genomics involved. Written up with a self-contained example in
+[docs/zarrita-copy-issue.md](docs/zarrita-copy-issue.md) to raise with
+[zarrita.js](https://github.com/manzt/zarrita.js).
+
+</details>
+
+<details>
+<summary>Why this is a separate plugin from jbrowse-plugin-zarr</summary>
+
+`vcf2zarr` compresses with blosc, so the blosc decompressor has to ship in the
+browser bundle. It's about 600 KB (230 KB compressed), and a JBrowse plugin is
+downloaded when the page loads. Keeping this separate from
+[jbrowse-plugin-zarr](https://github.com/cmdcolin/jbrowse-plugin-zarr) means
+only pages that actually open a VCF Zarr track pay for it; that plugin stays at
+52 KB.
+
+</details>
+
+## Development
 
 ```bash
 pnpm install
-pnpm test          # vitest, against a real vcf2zarr fixture in test/data
-                   # (the benchmark skips unless VCZ_BENCH_DIR is set)
-pnpm start         # esbuild watch, serves dist/out.js on :9000
-pnpm build         # dist/jbrowse-plugin-vcf-zarr.umd.production.min.js
+pnpm test          # runs against a real vcf2zarr store in test/data
+pnpm start         # watch build, serves on :9000
+pnpm build         # production bundle
 ```
 
-`test/data/1kg_chr22_tiny.vcz` is 40 records x 8 samples of 1000 Genomes phase
-3 chr22, written by `vcf2zarr` with `--zarr-format 3 -l 15` so the records land
-in three chunks and a query has to pick among them. It is a real store, not a
-hand-written one, so the tests exercise the codecs the format actually uses;
-the expected genotypes in them are `bcftools` output over the same records
-(`test/data/1kg_chr22_tiny.vcf.gz`).
+`test/data/1kg_chr22_tiny.vcz` is 40 variants × 8 samples of real 1000 Genomes
+data, converted by `vcf2zarr` rather than hand-written, so the tests exercise
+the real compression. Expected genotypes come from `bcftools` run over the same
+records (`test/data/1kg_chr22_tiny.vcf.gz`). A second copy of the same data
+(`..._split.vcz`) is chunked differently on purpose, to cover the code path
+large cohorts take.
 
-## Publish
+### Reproducing the measurements
+
+The bundled test data is far too small to time. Build a full-size pair:
 
 ```bash
-pnpm betabuild     # lint, typecheck, test, build, upload, invalidate, verify
+bcftools view -r 22:20000000-21500000 -Oz -o chr22_sub.vcf.gz \
+  https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz
+bcftools index -t chr22_sub.vcf.gz
+vcf2zarr convert --zarr-format 3 chr22_sub.vcf.gz kg_chr22.vcz
+python -c "import zarr; zarr.consolidate_metadata('kg_chr22.vcz')"
+
+VCZ_BENCH_DIR=$PWD pnpm exec vitest run bench
 ```
 
-Pushes to `s3://jbrowse.org/demos/vcf-zarr/`, which is what the config URL
-above serves. The script re-downloads the entry point through CloudFront
-afterwards and fails if it does not match what was just built. jbrowse.org is
-behind a CDN, and an upload the edge keeps shadowing looks exactly like a
-successful publish otherwise.
+The benchmark skips itself when `VCZ_BENCH_DIR` isn't set.
+
+## Publishing
+
+```bash
+pnpm betabuild     # checks, builds, uploads, invalidates the CDN, verifies
+```
+
+Publishes to `s3://jbrowse.org/demos/vcf-zarr/`, which is what the URL in the
+config above serves. It re-downloads the result through the CDN afterwards and
+fails if it doesn't match what was just built — an upload that the CDN edge
+keeps shadowing otherwise looks exactly like a successful one.
