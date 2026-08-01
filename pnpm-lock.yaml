@@ -18,6 +18,12 @@ importers:
       '@fal-works/esbuild-plugin-global-externals':
         specifier: ^2.1.2
         version: 2.1.2
+      '@gmod/tabix':
+        specifier: ^3.5.0
+        version: 3.5.0
+      '@gmod/vcf':
+        specifier: ^7.0.10
+        version: 7.0.10
       '@jbrowse/core':
         specifier: ^4.2.0
         version: 4.3.0(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -36,6 +42,9 @@ importers:
       eslint-plugin-import-x:
         specifier: ^4.17.1
         version: 4.17.1(@typescript-eslint/utils@8.65.0(eslint@10.8.0)(typescript@5.9.3))(eslint@10.8.0)
+      generic-filehandle2:
+        specifier: ^2.2.1
+        version: 2.2.1
       prettier:
         specifier: ^3.8.1
         version: 3.9.6
@@ -391,6 +400,12 @@ packages:
 
   '@gmod/http-range-fetcher@5.0.7':
     resolution: {integrity: sha512-WEOm5SnRbdhtB5RDXDW7LSUsam/fJH1hiGsyqjdG1vvkn6Ddv4wcCAY8AP4qqxPZicg1KNz53qhifMMksg6eLQ==}
+
+  '@gmod/tabix@3.5.0':
+    resolution: {integrity: sha512-pZbSboKhbYF/8we9kgI5q5io5MPtzV/6fzt+tCvTjS/crpzwtwQstUB7l/QaRL6gl2FYIe1iOdcHChyM91BnbA==}
+
+  '@gmod/vcf@7.0.10':
+    resolution: {integrity: sha512-Rv1JZ4kOwyiFZwQSVV8J/4xnM1Bk9to+KCgQwo1zfYmo6v13RdD/kXzbOqo2d1DaepnL67eQkprpxuMe13b1nA==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -2076,6 +2091,15 @@ snapshots:
   '@gmod/http-range-fetcher@5.0.7':
     dependencies:
       '@jbrowse/quick-lru': 7.3.5
+
+  '@gmod/tabix@3.5.0':
+    dependencies:
+      '@gmod/abortable-promise-cache': 3.0.4
+      '@gmod/bgzf-filehandle': 6.3.1
+      '@jbrowse/quick-lru': 7.3.5
+      generic-filehandle2: 2.2.1
+
+  '@gmod/vcf@7.0.10': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

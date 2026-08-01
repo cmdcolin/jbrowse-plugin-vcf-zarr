@@ -29,11 +29,49 @@ export function makeRegionIndex(rows: IntegerArray): RegionIndex {
 }
 
 export interface ChunkSpan {
-  firstChunk: number
-  lastChunk: number
+  // Ascending, and NOT necessarily contiguous. Collapsing this to a
+  // first..last span is very expensive: one long record early in a contig
+  // (a 151 kb <CN2> in chunk 0 of 1000 Genomes chr22) matches every query for
+  // 151 kb afterwards, so the span from it to the query's own chunks drags in
+  // every chunk between, none of which hold an overlapping record.
+  chunks: number[]
   // Records in the matched chunks, i.e. an upper bound on the variants the
   // query returns — the byte-size estimate's only input.
   numRecords: number
+}
+
+// Half-open range of variant rows, in the array's own global row numbering.
+export interface RowRun {
+  start: number
+  end: number
+}
+
+// Consecutive integers collapsed into half-open runs. Rows separated by less
+// than `mergeGap` are kept in one run: each run is its own request, and one
+// request for a few rows too many beats two requests.
+export function toRuns(sorted: number[], mergeGap = 0): RowRun[] {
+  const runs: RowRun[] = []
+  for (const value of sorted) {
+    const last = runs.at(-1)
+    if (last && value <= last.end + mergeGap) {
+      last.end = Math.max(last.end, value + 1)
+    } else {
+      runs.push({ start: value, end: value + 1 })
+    }
+  }
+  return runs
+}
+
+// The matched chunks as row ranges, clamped to the array's length.
+export function chunkRowRuns(
+  chunks: number[],
+  variantsPerChunk: number,
+  numVariants: number,
+): RowRun[] {
+  return toRuns(chunks).map(({ start, end }) => ({
+    start: start * variantsPerChunk,
+    end: Math.min(numVariants, end * variantsPerChunk),
+  }))
 }
 
 // Chunks whose (contig, start..maxEnd) interval overlaps a query. Positions in
@@ -48,8 +86,7 @@ export function selectChunks(
   start: number,
   end: number,
 ): ChunkSpan | undefined {
-  let firstChunk = -1
-  let lastChunk = -1
+  const chunks = new Set<number>()
   let numRecords = 0
   for (let row = 0; row < index.numRows; row++) {
     const base = row * REGION_INDEX_COLUMNS
@@ -58,17 +95,13 @@ export function selectChunks(
       index.rows[base + MAX_END_POSITION]! > start &&
       index.rows[base + START_POSITION]! - 1 < end
     ) {
-      const chunk = index.rows[base + CHUNK_INDEX]!
-      if (firstChunk === -1 || chunk < firstChunk) {
-        firstChunk = chunk
-      }
-      if (chunk > lastChunk) {
-        lastChunk = chunk
-      }
+      chunks.add(index.rows[base + CHUNK_INDEX]!)
       numRecords += index.rows[base + NUM_RECORDS]!
     }
   }
-  return firstChunk === -1 ? undefined : { firstChunk, lastChunk, numRecords }
+  return chunks.size === 0
+    ? undefined
+    : { chunks: [...chunks].sort((a, b) => a - b), numRecords }
 }
 
 // Contig indices the store actually holds records for. A VCF header names

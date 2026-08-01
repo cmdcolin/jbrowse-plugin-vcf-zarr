@@ -21,26 +21,85 @@ a 2504-sample cohort is one `call_genotype` chunk — int8 allele indices under
 blosc/zstd with a bitshuffle filter, which on this cohort is 5.0 MB of matrix
 in 45 KB — and nothing is parsed out of text, because there is no text.
 
-Same 40 kb window, same 2504 samples, same display, both tracks rendering a
-pixel-identical genotype matrix (23 differing pixels out of 726,000, all of
-them the track's own name):
+## What it actually costs
+
+Measured, not asserted. The same 40 kb window of chr22, the same 2504 samples,
+the same 1375 records and 3,443,000 genotype cells, rendering a
+pixel-identical matrix in the same display (23 differing pixels out of 726,000,
+all of them the track's own name in the header).
+
+**Over the wire** — this is the clear win, and it is reproducible:
 
 |                   | requests | bytes     |
 | ----------------- | -------- | --------- |
 | `VcfTabixAdapter` | 5        | 1,793 KiB |
-| `VcfZarrAdapter`  | 77       | 359 KiB   |
+| `VcfZarrAdapter`  | 80       | 318 KiB   |
 
-**5x fewer bytes.** A tabix read pulls whole BGZF blocks of VCF _text_ and then
-parses 2504 colon-separated genotype columns out of each line. Here the
-genotype strings are rebuilt from a dozen interned values, and the adapter
-offers the `processGenotypes` fast path the variant displays prefer, so the
-per-cell work is lower too.
+**5.6x fewer bytes, 16x the requests.** A tabix read pulls whole BGZF blocks of
+VCF _text_, every one of the 2504 genotype columns of every line included. The
+Zarr read pulls int8 that is already the shape the display wants. The request
+count is inherent — each column of each variants-chunk is its own object — and
+on HTTP/2 they multiplex over one connection, so it is closer to one round trip
+than to 80. Two things cut it further, both store-side: see
+[writing a store](#writing-a-store) and the `infoFields` slot.
 
-**15x the requests**, and that is inherent: each column of each variants-chunk
-is its own object. On HTTP/2 they multiplex over one connection, so the
-wall-clock cost is closer to one round trip than to 77. Over a high-latency
-HTTP/1.1 link it is not, and tabix wins. Two things cut the count, both
-store-side — see [writing a store](#writing-a-store) and the `infoFields` slot.
+**CPU** — here tabix is still ahead. Median of 5, warm local storage, so
+transfer is free for both and this is purely the work of turning stored bytes
+into what the display asks for:
+
+|                     | fetch + decode | genotype access | total  |
+| ------------------- | -------------- | --------------- | ------ |
+| `tabix + @gmod/vcf` | 34 ms          | 563 ms          | 598 ms |
+| `VcfZarrAdapter`    | 61 ms          | 688 ms          | 749 ms |
+
+Most of both columns is the same thing: the multi-sample display asks each
+feature for a `Record<sampleName, genotype>`, and 1375 x 2504 property
+insertions cost what they cost no matter where the calls came from. @gmod/vcf
+is very good at this, and defers all of it until asked, which is why its
+fetch+decode is so small.
+
+**End to end in the browser** the two are indistinguishable. Painting 3.4M
+cells dominates, and run-to-run spread (±30% under software rendering) is
+several times any adapter difference. Ratios across HTTP/2 and HTTP/1.1 at 0,
+25 and 75 ms RTT ranged from 0.65x to 1.66x with no pattern.
+
+So: **use this for the bytes, not for the speed.** It is the right choice when
+the store is remote and large, or when the same store also has to serve
+analysis; it is not a drop-in speedup for a local tabix file.
+
+### The one real speedup found along the way
+
+The first working version took **1493 ms** in fetch+decode where it now takes
+61 ms. zarrita's generic copy walks a selection dimension by dimension and only
+coalesces the innermost one, so `zarr.get(arr, [rows, null, null])` on a
+`(variants, samples, ploidy)` array performs `rows x samples` separate
+**two-byte** copies — 3.4 million of them here. But a read that takes every
+sample and both haplotypes is a contiguous span of the chunk, so it can be one
+`set` per chunk. That is [`readRows.ts`](src/VcfZarrAdapter/readRows.ts), which
+falls back to zarrita's general path for any store whose chunking does not have
+that shape.
+
+A second fix in the same pass: `region_index` matches were being collapsed to a
+`firstChunk..lastChunk` span, and one 151 kb `<CN2>` early in chr22 matches
+every query for 151 kb afterwards — so a query out at 20.1 Mb pulled chunks 0
+through 4 when only 0, 3 and 4 held an overlapping record.
+
+### Reproducing
+
+The committed fixture is 40 variants, far too small to measure. Build the
+full-size pair and point the benchmark at it:
+
+```bash
+bcftools view -r 22:20000000-21500000 -Oz -o chr22_sub.vcf.gz \
+  https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz
+bcftools index -t chr22_sub.vcf.gz
+vcf2zarr convert --zarr-format 3 chr22_sub.vcf.gz kg_chr22.vcz
+python -c "import zarr; zarr.consolidate_metadata('kg_chr22.vcz')"
+
+VCZ_BENCH_DIR=$PWD pnpm exec vitest run bench
+```
+
+Without `VCZ_BENCH_DIR` the benchmark skips.
 
 ## Install
 
@@ -95,8 +154,8 @@ python -c "import zarr; zarr.consolidate_metadata('output.vcz')"
 That last line is optional but worth it. Without it, opening the store is one
 `zarr.json` per array: 17 requests before any data. `consolidate_metadata()`
 collapses them into the root document, and the adapter uses it when present,
-falling back for one extra read when absent. It is the 16 requests between the
-93 the measurement above started at and the 77 it ended at.
+falling back for one extra read when absent. It is worth 16 of the requests in
+the table above.
 
 ## Requirements and limits
 
@@ -133,6 +192,7 @@ loads a VCF Zarr track pays for blosc.
 ```bash
 pnpm install
 pnpm test          # vitest, against a real vcf2zarr fixture in test/data
+                   # (the benchmark skips unless VCZ_BENCH_DIR is set)
 pnpm start         # esbuild watch, serves dist/out.js on :9000
 pnpm build         # dist/jbrowse-plugin-vcf-zarr.umd.production.min.js
 ```

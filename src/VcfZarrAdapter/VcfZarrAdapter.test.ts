@@ -153,26 +153,36 @@ test('offers the allocation-free processGenotypes path', async () => {
   expect(seen[1]![1]).toBe(seen[3]![1])
 })
 
-test('reads a whole screenful in one round of chunk requests', async () => {
+test('reads a screenful in two rounds: narrow columns, then the rest', async () => {
   const adapter = makeAdapter()
   await adapter.setup()
   fetchCalls = []
   await collect(adapter, region(20000699, 20000960))
-  const chunks = fetchCalls.filter(p => p.includes('/c/'))
-  // one chunk of each column the query reads, issued together. Every sample's
-  // genotypes for the whole chunk arrive in that single call_genotype request
-  // — the sample count never enters this number, which is the format's whole
-  // point against one indexed read per sample.
-  expect(chunks.map(p => p.split('/')[2])).toEqual([
+  const chunks = fetchCalls
+    .filter(p => p.includes('/c/'))
+    .map(p => p.split('/')[2])
+  // Phase one reads only the three positional columns, to find which rows
+  // actually overlap. Phase two then reads every column for just those rows —
+  // including call_genotype, where every sample's calls for the run arrive in
+  // that one request, so the sample count never enters this number.
+  expect(chunks.slice(0, 3)).toEqual([
     'variant_position',
     'variant_contig',
-    'variant_allele',
     'variant_length',
-    'variant_id',
-    'variant_quality',
-    'variant_filter',
+  ])
+  // sorted: phase two issues them together, and call_genotype goes through
+  // readContiguousRows rather than the shared column read, so the order it
+  // lands in is not part of the contract
+  expect(chunks.slice(3).sort()).toEqual([
     'call_genotype',
     'call_genotype_phased',
+    'variant_allele',
+    'variant_contig',
+    'variant_filter',
+    'variant_id',
+    'variant_length',
+    'variant_position',
+    'variant_quality',
   ])
 })
 

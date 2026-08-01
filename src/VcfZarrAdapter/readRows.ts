@@ -1,0 +1,93 @@
+import type { IntegerArray } from './genotypes'
+import type { RowRun } from './regionIndex'
+import type {
+  Array as ZarrArray,
+  Chunk,
+  DataType,
+  FetchStore,
+} from 'zarrita'
+
+// Read a run of variant rows out of `call_genotype` as one contiguous block.
+//
+// This exists because zarrita's generic copy is quadratically wrong for this
+// one array. `zarr.get(arr, [rowSlice, null, null])` walks the selection
+// dimension by dimension and only coalesces the innermost one, so a
+// (variants, samples, ploidy) read copies `rows x samples` separate
+// **two-byte** blocks — 3.4 million of them for a screenful of 1000 Genomes,
+// which measured 1493 ms against the 81 ms the equivalent tabix read costs.
+//
+// But a selection that takes every sample and every haplotype of each variant
+// is, by construction, a contiguous span of the chunk: rows are the outermost
+// dimension, so `nRows * samples * ploidy` values sit end to end. That makes
+// the whole thing one `set` per chunk. Only that shape is handled here; anything
+// else returns undefined and the caller uses zarrita's general path, which is
+// correct, just slow.
+export async function readContiguousRows(
+  array: ZarrArray<DataType, FetchStore>,
+  run: RowRun,
+  numSamples: number,
+  ploidy: number,
+): Promise<IntegerArray | undefined> {
+  const [variantsPerChunk, samplesPerChunk, ploidyPerChunk] = array.chunks
+  if (
+    variantsPerChunk === undefined ||
+    samplesPerChunk === undefined ||
+    ploidyPerChunk === undefined ||
+    // more than one chunk across samples or ploidy and the rows are no longer
+    // contiguous in any single chunk
+    samplesPerChunk < numSamples ||
+    ploidyPerChunk < ploidy
+  ) {
+    return undefined
+  }
+  const rowStride = numSamples * ploidy
+  const firstChunk = Math.floor(run.start / variantsPerChunk)
+  const lastChunk = Math.floor((run.end - 1) / variantsPerChunk)
+  const decoded = await Promise.all(
+    Array.from({ length: lastChunk - firstChunk + 1 }, (_, i) =>
+      array.getChunk([firstChunk + i, 0, 0]),
+    ),
+  )
+  const out = allocate(decoded[0], (run.end - run.start) * rowStride)
+  if (!out) {
+    return undefined
+  }
+  for (const [i, chunk] of decoded.entries()) {
+    const data = chunk.data
+    if (!isIntegerArray(data)) {
+      return undefined
+    }
+    const chunkFirstRow = (firstChunk + i) * variantsPerChunk
+    const from = Math.max(run.start, chunkFirstRow)
+    const to = Math.min(run.end, chunkFirstRow + variantsPerChunk)
+    out.set(
+      data.subarray(
+        (from - chunkFirstRow) * rowStride,
+        (to - chunkFirstRow) * rowStride,
+      ),
+      (from - run.start) * rowStride,
+    )
+  }
+  return out
+}
+
+function isIntegerArray(data: Chunk<DataType>['data']): data is IntegerArray {
+  return (
+    data instanceof Int8Array ||
+    data instanceof Int16Array ||
+    data instanceof Int32Array
+  )
+}
+
+// Match the store's own integer width rather than widening everything to
+// int32: on a 2504-sample cohort that would quadruple the slab for nothing.
+function allocate(chunk: Chunk<DataType> | undefined, length: number) {
+  const data = chunk?.data
+  return data instanceof Int8Array
+    ? new Int8Array(length)
+    : data instanceof Int16Array
+      ? new Int16Array(length)
+      : data instanceof Int32Array
+        ? new Int32Array(length)
+        : undefined
+}

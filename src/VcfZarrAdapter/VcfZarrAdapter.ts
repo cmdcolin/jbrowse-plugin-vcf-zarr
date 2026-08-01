@@ -4,7 +4,14 @@ import { ObservableCreate } from '@jbrowse/core/util/rxjs'
 
 import VcfZarrFeature from './VcfZarrFeature'
 import { GenotypeStringCache } from './genotypes'
-import { contigsWithData, makeRegionIndex, selectChunks } from './regionIndex'
+import { readContiguousRows } from './readRows'
+import {
+  chunkRowRuns,
+  contigsWithData,
+  makeRegionIndex,
+  selectChunks,
+  toRuns,
+} from './regionIndex'
 import { parseAltMetaIds } from './soTerms'
 import {
   asBooleans,
@@ -16,7 +23,8 @@ import {
 import { openZarrGroup } from '../zarrStore'
 
 import type { InfoColumn, VariantSlab } from './VcfZarrFeature'
-import type { RegionIndex } from './regionIndex'
+import type { IntegerArray } from './genotypes'
+import type { RegionIndex, RowRun } from './regionIndex'
 import type { BaseOptions } from '@jbrowse/core/data_adapters/BaseAdapter'
 import type { Feature, Region } from '@jbrowse/core/util'
 import type { Observable } from 'rxjs'
@@ -37,6 +45,12 @@ type AnyArray = ZarrArray<DataType, FetchStore>
 // end: over-estimating only raises the "region too large" banner sooner, while
 // under-estimating lets a runaway fetch through.
 const MIN_GENOTYPE_COMPRESSION_RATIO = 20
+
+// Rows this close together stay in one run rather than becoming two requests
+// per column. Sized so a handful of stray spanning records fold into their
+// neighbours; a genotype row is ~5 KB decoded on a 2504-sample cohort, so the
+// slack is cheap next to a round trip.
+const ROW_RUN_MERGE_GAP = 64
 
 const REQUIRED_COLUMNS = ['variant_position', 'variant_contig', 'variant_allele']
 
@@ -180,11 +194,8 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
     return sampleNames.map(name => ({ name }))
   }
 
-  // The rows a region resolves to, or undefined when it touches none. Chunk
-  // granular: region_index answers in whole variants-dimension chunks, which is
-  // also the unit zarrita downloads, so widening to a chunk boundary here costs
-  // no extra bytes and saves the round trip that refining first would need.
-  private async resolveRows(region: Region, opts?: BaseOptions) {
+  // The chunks a region resolves to, or undefined when it touches none.
+  private async resolveChunks(region: Region, opts?: BaseOptions) {
     const meta = await this.setup(opts)
     const contigIndex = meta.contigIndexes.get(region.refName)
     const span =
@@ -193,16 +204,7 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
         : selectChunks(meta.regionIndex, contigIndex, region.start, region.end)
     return span === undefined || contigIndex === undefined
       ? undefined
-      : {
-          meta,
-          contigIndex,
-          numRecords: span.numRecords,
-          firstRow: span.firstChunk * meta.variantsPerChunk,
-          lastRow: Math.min(
-            meta.numVariants,
-            (span.lastChunk + 1) * meta.variantsPerChunk,
-          ),
-        }
+      : { meta, contigIndex, span }
   }
 
   // Compressed bytes the region would download, for the region-too-large gate.
@@ -212,25 +214,93 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
     const { sampleNames, ploidy } = await this.setup(opts)
     const bytesPerRecord = Math.max(1, sampleNames.length * ploidy)
     const resolved = await Promise.all(
-      regions.map(region => this.resolveRows(region, opts)),
+      regions.map(region => this.resolveChunks(region, opts)),
     )
     const records = resolved.reduce(
-      (total, entry) => total + (entry?.numRecords ?? 0),
+      (total, entry) => total + (entry?.span.numRecords ?? 0),
       0,
     )
     return (records * bytesPerRecord) / MIN_GENOTYPE_COMPRESSION_RATIO
   }
 
-  private async fetchSlab(region: Region, opts: BaseOptions = {}) {
-    const resolved = await this.resolveRows(region, opts)
+  // Read one column over one row run, sliced on the variants dimension and
+  // taken whole on the rest.
+  private async readColumn(array: AnyArray, run: RowRun) {
+    const zarr = await import('zarrita')
+    const rows = zarr.slice(run.start, run.end)
+    return zarr.get(
+      array,
+      array.shape.map<Slice | null>((_, i) => (i === 0 ? rows : null)),
+    )
+  }
+
+  // Which rows of the matched chunks actually overlap. Reads only the three
+  // narrow positional columns, which cost ~4 KB a chunk against the ~45 KB a
+  // genotype chunk costs and, more to the point, ~1% of the copy.
+  private async resolveOverlappingRows(
+    region: Region,
+    meta: VcfZarrMeta,
+    contigIndex: number,
+    chunks: number[],
+  ) {
+    const runs = chunkRowRuns(chunks, meta.variantsPerChunk, meta.numVariants)
+    const positionArray = meta.columns.get('variant_position')
+    const contigArray = meta.columns.get('variant_contig')
+    const lengthArray = meta.columns.get('variant_length')
+    if (!positionArray || !contigArray) {
+      throw new Error(
+        'VCF Zarr store is missing variant_position or variant_contig',
+      )
+    }
+    const scanned = await Promise.all(
+      runs.map(async run => ({
+        run,
+        positions: asIntegers(
+          'variant_position',
+          await this.readColumn(positionArray, run),
+        ),
+        contigs: asIntegers(
+          'variant_contig',
+          await this.readColumn(contigArray, run),
+        ),
+        lengths: lengthArray
+          ? asIntegers(
+              'variant_length',
+              await this.readColumn(lengthArray, run),
+            )
+          : undefined,
+      })),
+    )
+    const rows: number[] = []
+    for (const { run, positions, contigs, lengths } of scanned) {
+      for (let i = 0; i < positions.length; i++) {
+        const start = positions[i]! - 1
+        const end = start + (lengths ? lengths[i]! : 1)
+        if (
+          contigs[i] === contigIndex &&
+          end > region.start &&
+          start < region.end
+        ) {
+          rows.push(run.start + i)
+        }
+      }
+    }
+    // Merged across small gaps: every run is another request per column, and a
+    // few extra rows are far cheaper than another round trip.
+    return toRuns(rows, ROW_RUN_MERGE_GAP)
+  }
+
+  // One slab per row run. Two phases, and the extra round trip is bought back
+  // many times over: zarrita's copy out of a decoded chunk scales with the rows
+  // requested (one row from a 1000-row genotype chunk is 9 ms where all 1000
+  // are 484 ms), so narrowing from the chunk-aligned span to the rows that
+  // actually overlap is the single biggest cost in a query.
+  private async fetchSlabs(region: Region, opts: BaseOptions = {}) {
+    const resolved = await this.resolveChunks(region, opts)
     if (!resolved) {
       return undefined
     }
-    const { meta, contigIndex, firstRow, lastRow } = resolved
-    const zarr = await import('zarrita')
-    const rows = zarr.slice(firstRow, lastRow)
-    // Every column is sliced on the variants dimension and taken whole on the
-    // rest, so one screenful is one round trip over all of them at once.
+    const { meta, contigIndex, span } = resolved
     const present = [
       ...REQUIRED_COLUMNS,
       ...OPTIONAL_COLUMNS,
@@ -239,21 +309,57 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
       const array = meta.columns.get(path)
       return array ? [{ path, array }] : []
     })
-    const fetched = await updateStatus(
+    const slabs = await updateStatus(
       'Downloading variants',
       opts.statusCallback,
-      () =>
-        Promise.all(
-          present.map(({ array }) =>
-            zarr.get(
-              array,
-              array.shape.map<Slice | null>((_, i) => (i === 0 ? rows : null)),
-            ),
-          ),
-        ),
+      async () => {
+        const runs = await this.resolveOverlappingRows(
+          region,
+          meta,
+          contigIndex,
+          span.chunks,
+        )
+        return Promise.all(
+          runs.map(async run => {
+            const genotypeArray = meta.columns.get('call_genotype')
+            const [fetched, calls] = await Promise.all([
+              Promise.all(
+                present
+                  .filter(({ path }) => path !== 'call_genotype')
+                  .map(({ array }) => this.readColumn(array, run)),
+              ),
+              genotypeArray
+                ? readContiguousRows(
+                    genotypeArray,
+                    run,
+                    meta.sampleNames.length,
+                    meta.ploidy,
+                  )
+                : undefined,
+            ])
+            return this.buildSlab(region, meta, run, present, fetched, calls)
+          }),
+        )
+      },
     )
+    return { slabs, contigIndex }
+  }
+
+  private buildSlab(
+    region: Region,
+    meta: VcfZarrMeta,
+    run: RowRun,
+    present: { path: string; array: AnyArray }[],
+    fetched: Chunk<DataType>[],
+    // read separately by readContiguousRows; undefined when the store's
+    // chunking defeats that fast path, and then it is in `fetched` like the rest
+    fastCalls: IntegerArray | undefined,
+  ): VariantSlab {
     const chunks = new Map<string, Chunk<DataType>>()
-    for (const [i, { path }] of present.entries()) {
+    const columns = present.filter(
+      ({ path }) => !(fastCalls && path === 'call_genotype'),
+    )
+    for (const [i, { path }] of columns.entries()) {
       const chunk = fetched[i]
       if (chunk) {
         chunks.set(path, chunk)
@@ -281,16 +387,14 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
       const chunk = chunks.get(path)
       return chunk ? read(chunk) : undefined
     }
-    const slab: VariantSlab = {
+    return {
       refName: region.refName,
       idPrefix: this.id,
-      rowOffset: firstRow,
-      numRows: lastRow - firstRow,
+      rowOffset: run.start,
+      numRows: run.end - run.start,
       positions: asIntegers('variant_position', positions),
       contigs: asIntegers('variant_contig', contigs),
-      lengths: optional('variant_length', c =>
-        asIntegers('variant_length', c),
-      ),
+      lengths: optional('variant_length', c => asIntegers('variant_length', c)),
       alleles: asStrings('variant_allele', alleles),
       numAlleleColumns: meta.numAlleleColumns,
       ids: optional('variant_id', c => asStrings('variant_id', c)),
@@ -303,7 +407,7 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
       filterIds: meta.filterIds,
       info,
       altMetaIds: meta.altMetaIds,
-      calls: optional('call_genotype', c => asIntegers('call_genotype', c)),
+      calls: fastCalls ?? optional('call_genotype', c => asIntegers('call_genotype', c)),
       phasedFlags: optional('call_genotype_phased', c =>
         asBooleans('call_genotype_phased', c),
       ),
@@ -311,7 +415,6 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
       sampleNames: meta.sampleNames,
       genotypeCache: new GenotypeStringCache(),
     }
-    return { slab, contigIndex }
   }
 
   public getFeatures(
@@ -319,20 +422,22 @@ export default class VcfZarrAdapter extends BaseFeatureDataAdapter {
     opts: BaseOptions = {},
   ): Observable<Feature> {
     return ObservableCreate<Feature>(async observer => {
-      const fetched = await this.fetchSlab(region, opts)
+      const fetched = await this.fetchSlabs(region, opts)
       if (fetched) {
-        const { slab, contigIndex } = fetched
-        for (let row = 0; row < slab.numRows; row++) {
-          // A chunk can straddle a contig boundary, and widening to chunk
-          // bounds reaches past the region on both sides, so overlap is
-          // decided per row here rather than trusted from the index.
-          const feature = new VcfZarrFeature(slab, row)
-          if (
-            slab.contigs[row] === contigIndex &&
-            feature.get('end') > region.start &&
-            feature.get('start') < region.end
-          ) {
-            observer.next(feature)
+        const { slabs, contigIndex } = fetched
+        for (const slab of slabs) {
+          for (let row = 0; row < slab.numRows; row++) {
+            // The run-merge above can span rows that do not overlap, and a
+            // chunk can straddle a contig boundary, so overlap is still
+            // decided per row rather than trusted from the run.
+            const feature = new VcfZarrFeature(slab, row)
+            if (
+              slab.contigs[row] === contigIndex &&
+              feature.get('end') > region.start &&
+              feature.get('start') < region.end
+            ) {
+              observer.next(feature)
+            }
           }
         }
       }
