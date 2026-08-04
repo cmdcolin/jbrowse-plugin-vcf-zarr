@@ -20,9 +20,10 @@ import type { Array as ZarrArray, Chunk, DataType, FetchStore } from 'zarrita'
 // correct, just slow.
 //
 // This module is a workaround rather than a design: see
-// docs/zarrita-copy-issue.md for a standalone reproducer. It can go away if
-// zarrita ever coalesces trailing whole dimensions itself, but `getChunk` is a
-// supported API and there is nothing wrong with continuing to use it.
+// docs/zarrita-copy-issue.md for a standalone reproducer. The fix is open
+// upstream as zarrita.js#443, so this can go away once a release carries it —
+// though `getChunk` is a supported API and there is nothing wrong with
+// continuing to use it either.
 
 // Whether the fast path applies, from the chunk grid alone. Separate from the
 // read and synchronous on purpose: the caller has to know which columns it is

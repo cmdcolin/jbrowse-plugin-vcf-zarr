@@ -197,10 +197,16 @@ memory, so it can be a single copy per block instead. That's
 1493 ms to 61 ms. It falls back to the library's normal path for any store whose
 blocks aren't shaped that way.
 
-The same slowdown shows up on the plain library with no compression and no
-genomics involved. Written up with a self-contained example in
-[docs/zarrita-copy-issue.md](docs/zarrita-copy-issue.md) to raise with
-[zarrita.js](https://github.com/manzt/zarrita.js).
+The library can do the same for everyone, and there's now a patch open upstream:
+[zarrita.js#443](https://github.com/manzt/zarrita.js/pull/443). Reading a 40 kb
+window of the 1000 Genomes chr22 store through it — 5345 rows × 2504 samples ×
+2, so 27 million numbers — went from **7126 ms to 116 ms**, about 61x, with
+blosc decompression now most of what's left. On an uncompressed array, where the
+copy is all there is, 1592 ms to 5 ms.
+
+`readRows.ts` stays until a zarrita release includes that.
+[docs/zarrita-copy-issue.md](docs/zarrita-copy-issue.md) has the standalone
+reproducer and what else came out of it.
 
 </details>
 

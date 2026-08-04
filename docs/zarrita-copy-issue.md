@@ -1,51 +1,87 @@
 <!--
-Draft note for zarrita (https://github.com/manzt/zarrita.js), not yet filed.
-Kept in this repo because it is the reason src/VcfZarrAdapter/readRows.ts
-exists — delete both if an upstream change makes the workaround unnecessary.
-
-To file it, paste from the `#` heading down. The reproducer block below is
-verified to run verbatim against zarrita 0.7.3.
+Record of what we reported to zarrita (https://github.com/manzt/zarrita.js),
+kept here because it is the reason src/VcfZarrAdapter/readRows.ts exists.
+Delete both once a zarrita release carries the fix and the peer range moves.
 -->
 
-# `get()` copies row by row when trailing dimensions are taken whole
+# The slow copy, and what came of it
 
-Hello, and thanks for zarrita — it made a browser-side reader for a genomics
-format straightforward to write.
+## What we're reading
 
-While profiling it I noticed that reading a slab out of a 3D array spends most
-of its time copying rather than decoding, and I wanted to check whether that's
-expected or whether I should be reaching for a different API.
+[VCF Zarr](https://github.com/sgkit-dev/vcf-zarr-spec) stores genetic variation
+as plain numbers. Its main array, `call_genotype`, is
+`(variants, samples, ploidy)`: one row per variant, and every row holds two
+numbers for each person, because we each carry two copies of a chromosome. On
+the 1000 Genomes data that's 2504 people, so a single row is 5008 numbers and
+the array is millions of rows tall.
 
-The pattern is slicing the first axis and taking the rest whole —
-`get(arr, [slice(a, b), null, null])`. In our case the array is
-`(rows, 2504, 2)`; the same shape as `(y, x, channel)` in imaging, if that's a
-more familiar way to picture it.
+Drawing one screen of a genome browser means asking for every variant in a
+window of the chromosome. The variants are in position order, so a window is a
+run of consecutive rows, and working out which run only needs a separate, much
+smaller array of positions. By the time we reach `call_genotype` the question is
+just "these rows, everybody in them":
 
-The result is `rows × 2504` separate 2-element `set` calls. Since every axis
-after the first is taken whole, the values are one unbroken run in both the
-source chunk and the destination, so in principle it could be a single `set`
-per chunk.
+```js
+get(arr, [slice(firstRow, lastRow), null, null])
+```
+
+`firstRow` and `lastRow` are row numbers in the array, not coordinates on the
+chromosome.
+
+## What happened
+
+Rows are stored one after another, and we want the whole of each row, so the
+numbers we asked for sit in one unbroken run inside the stored block. Copying
+them out could be a single operation per block.
+
+Instead each person's two numbers were copied separately — millions of tiny
+copies for one screenful. `setFromChunkBinary` worked through the selection one
+dimension at a time and only asked "is this a contiguous block I can copy in one
+go?" at the innermost dimension, by which point the run had been chopped into
+pieces.
+
+## Where it went
+
+Three pull requests, all open:
+
+- **[#443](https://github.com/manzt/zarrita.js/pull/443)** — the copy itself.
+  Walk the dimensions from the innermost outward while each stride is the
+  product of the lengths inside it, then copy the whole span at once.
+- **[#444](https://github.com/manzt/zarrita.js/pull/444)** — writing to an
+  array with a transpose `order` stored garbage, or a zero-byte block, unless
+  the order happened to be its own inverse.
+- **[#445](https://github.com/manzt/zarrita.js/pull/445)** — an integer index
+  into a transposed array read and wrote the wrong element.
+
+The two transpose bugs turned up while checking the first one didn't break
+anything. Neither affects us: `vcf2zarr` writes C-ordered arrays.
 
 ## Numbers
 
-An in-memory store with the `bytes` codec only, so nothing is decompressed and
-the timing is purely the copy. Reading 1375 rows of a `(4000, 2504, 2)` int8
-array:
+node 24.13, local disk, six runs with the first discarded, output verified
+identical.
 
-```
-zarr.get                          1.2-1.9 s
-getChunk + subarray/set by hand    3-4 ms
-```
+| reading a 40 kb window of 1000 Genomes chr22 | median  |
+| -------------------------------------------- | ------- |
+| before                                       | 7126 ms |
+| after                                        | 116 ms  |
 
-5 runs, node 24.13, output verified identical.
+That is 5345 rows × 2504 samples × 2, so 27 million numbers, through
+blosc/zstd — decompression is most of the 116 ms. On an uncompressed array,
+where the copy is all there is, 1592 ms drops to 5 ms.
 
-That ratio is the best case, not a typical one: the middle axis is a single
-chunk here (split it and a row's values are no longer contiguous within one
-chunk), and with real compression in the mix the copy stops being 100% of the
-time — in the actual reader it outweighed decompression by roughly 23:1 rather
-than 400:1, taking one query from 1493 ms to 61 ms.
+For comparison, [`readRows.ts`](../src/VcfZarrAdapter/readRows.ts) — our own way
+around this, which reads only the runs it needs rather than the whole span —
+took the same screenful from 1493 ms to 61 ms. It stays until a zarrita release
+carries #443.
+
+The harnesses, and the two commands that build the 1000 Genomes store, are at
+<https://github.com/cmdcolin/zarrita.js/tree/bench-contiguous-copy/packages/zarrita/__tests__/bench>.
 
 ## Reproducer
+
+No genomics and no compression — an in-memory array of the same shape, so the
+timing is only the copy.
 
 ```js
 import * as zarr from 'zarrita'
@@ -97,47 +133,3 @@ const viaChunk = await time('by hand    ', async () => {
   return out
 })
 ```
-
-## Where it comes from
-
-As far as I can tell, `setFromChunkBinary` in
-`packages/zarrita/src/indexing/ops.ts` recurses a dimension at a time, and the
-contiguous fast path is reachable only at the innermost level:
-
-```js
-if (projs.length === 0) {
-  // NB: we have a contiguous block of memory
-  // so we can just copy over all the data at once.
-  if (step === 1 && sstep === 1 && dstride === 1 && sstride === 1) { ... }
-}
-```
-
-So when every axis after the first is taken whole with step 1, the region is
-contiguous at the outer level too — but the recursion has already split it into
-`rows × 2504` pieces before that check gets a chance to run.
-
-## One possible approach
-
-Count, from the innermost dimension outward, how many trailing dimensions are
-full, step-1 and contiguous in both `src` and `dest`, then copy that whole span
-with a single `set` at the outermost such level rather than recursing into it.
-
-I may well be missing something — the `proj.from === null` / `proj.to === null`
-integer-indexing cases look like they'd need care, and you'd know better than me
-whether there's a reason the current shape is preferable. Happy to put a PR
-together if the idea seems worth pursuing, or to just keep using `getChunk` on
-our side if you'd rather leave `get` as is; either is completely fine.
-
-## Version
-
-zarrita 0.7.3 (current `latest`). The same structure looked to be present on
-`main` when I checked, so I don't think it's already addressed. Possibly related
-to #324, though that's about decode rather than the copy afterwards.
-
-## What we're doing meanwhile
-
-`Array.getChunk()` plus a manual `subarray`/`set` per chunk when the trailing
-axes are taken whole, falling back to `get()` otherwise:
-[readRows.ts](https://github.com/cmdcolin/jbrowse-plugin-vcf-zarr/blob/main/src/VcfZarrAdapter/readRows.ts).
-That works fine, so there's nothing blocking on our end — mostly filing this in
-case the general case is worth improving for others.
