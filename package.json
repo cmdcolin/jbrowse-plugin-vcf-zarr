@@ -22,6 +22,7 @@
     "test": "vitest run",
     "prepack": "pnpm build",
     "preversion": "pnpm lint",
+    "version": "git-cliff --tag v$npm_package_version --unreleased --prepend CHANGELOG.md && git add CHANGELOG.md",
     "postversion": "git push --follow-tags"
   },
   "files": [
